@@ -1,0 +1,218 @@
+@page "/book3d/milestones/{BookId}"
+@inject IJSRuntime JS
+@inject HttpClient Http
+
+<div class="milestone-page">
+    <div class="header-bar">
+        <button class="btn btn-outline-secondary" @onclick="GoBack">← Back</button>
+
+        <div class="book-summary">
+            @if (book != null)
+            {
+                <img src="@book.cover_url" class="book-cover" />
+                <div>
+                    <h4>@book.title</h4>
+                    <p class="text-muted">by @book.author</p>
+                </div>
+            }
+        </div>
+
+        <button class="btn btn-primary" @onclick="OpenAddPanel">+ Add Milestone</button>
+    </div>
+
+    <div id="milestone-timeline" class="timeline-container"></div>
+
+    <!-- Slide-out panel for Add/Edit -->
+    <div id="milestone-panel"></div>
+</div>
+
+@if (isLoading)
+{
+    <p>Loading milestones...</p>
+}
+else if (errorMessage != null)
+{
+    <p class="text-danger">@errorMessage</p>
+}
+
+@code {
+    [Parameter] public string? BookId { get; set; }
+    private Book? book;
+    private bool isLoading = true;
+    private string? errorMessage;
+    private List<MilestoneModel>? milestones;
+
+    private const string ApiKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlra3NmdXBoandhZGJ1Z2R0ZGZ0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjI3NjQ5ODIsImV4cCI6MjA3ODM0MDk4Mn0.ec9WEejmaY1BaJhlXcp9OfwhKDkaBSEXrN-T8WExsNM";
+    private const string SupabaseUrl = "https://ykksfuphjwadbugdtdft.supabase.co/rest/v1";
+
+    public record Book(
+        string id,
+        string title,
+        string author,
+        string? status,
+        string? cover_url
+    );
+
+    public class MilestoneModel
+{
+    public string id { get; set; } = "";
+    public string book_id { get; set; } = "";
+    public string title { get; set; } = "";
+    public string? description { get; set; }
+    public DateTime? target_date { get; set; }
+    public decimal? progress { get; set; }
+    public string? status { get; set; }
+    public string? assigned_to { get; set; }
+    public string? file_id { get; set; }
+    public string? priority { get; set; }
+    public string? notes { get; set; }
+}
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && BookId != null)
+        {
+            await LoadBookAndMilestones();
+        }
+    }
+
+    private async Task LoadBookAndMilestones()
+    {
+        try
+        {
+            // Load Book Info
+            var bookReq = new HttpRequestMessage(HttpMethod.Get,
+                $"{SupabaseUrl}/books?id=eq.{BookId}&select=id,title,author,status,cover_url");
+            bookReq.Headers.Add("apikey", ApiKey);
+            bookReq.Headers.Add("Authorization", $"Bearer {ApiKey}");
+            var bookRes = await Http.SendAsync(bookReq);
+            var books = await bookRes.Content.ReadFromJsonAsync<List<Book>>();
+            book = books?.FirstOrDefault();
+
+            // Load Milestones
+            var mileReq = new HttpRequestMessage(HttpMethod.Get,
+                $"{SupabaseUrl}/milestones?book_id=eq.{BookId}&select=id,book_id,title,description,target_date,progress,status,assigned_to,file_id,priority,notes");
+            mileReq.Headers.Add("apikey", ApiKey);
+            mileReq.Headers.Add("Authorization", $"Bearer {ApiKey}");
+            var mileRes = await Http.SendAsync(mileReq);
+            milestones = await mileRes.Content.ReadFromJsonAsync<List<MilestoneModel>>();
+
+            // Render timeline in JS
+            await JS.InvokeVoidAsync("renderMilestoneTimeline", milestones, book?.title ?? "Book");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task OpenAddPanel()
+    {
+        await JS.InvokeVoidAsync("openMilestonePanel", BookId);
+    }
+
+    private void GoBack()
+    {
+        JS.InvokeVoidAsync("history.back");
+    }
+}
+
+<style>
+.milestone-page {
+    padding: 20px;
+}
+.header-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 20px;
+}
+.book-summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.book-cover {
+    width: 48px;
+    height: 64px;
+    border-radius: 6px;
+    object-fit: cover;
+}
+.timeline-container {
+    overflow-x: auto;
+    padding: 16px 0;
+    white-space: nowrap;
+}
+.milestone-timeline-strip {
+    display: flex;
+    gap: 24px;
+}
+.milestone-card {
+    position: relative;
+    background: #fff;
+    border-radius: 12px;
+    padding: 16px;
+    width: 200px;
+    flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+}
+.milestone-dot {
+    width: 10px;
+    height: 10px;
+    background: #0078d7;
+    border-radius: 50%;
+    position: absolute;
+    top: -8px;
+    left: 50%;
+    transform: translateX(-50%);
+}
+.status-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 0.8rem;
+    margin-top: 6px;
+}
+.status-badge.completed {
+    background: #c6f6d5;
+    color: #2f855a;
+}
+.status-badge.in-progress {
+    background: #bee3f8;
+    color: #2b6cb0;
+}
+.status-badge.not-started {
+    background: #fefcbf;
+    color: #744210;
+}
+
+/* 🧩 Fix for DropDownList not opening inside Sidebar */
+.e-sidebar {
+    overflow: visible !important;
+}
+
+.e-popup {
+    z-index: 100000 !important;
+}
+
+.progress-section {
+    margin-top: 10px;
+}
+.progress-section label {
+    font-weight: 600;
+    margin-bottom: 4px;
+    display: block;
+}
+.progress-value {
+    text-align: right;
+    font-size: 0.9rem;
+    color: #555;
+    margin-top: 4px;
+}
+
+</style>

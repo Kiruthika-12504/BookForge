@@ -1,0 +1,239 @@
+@page "/book3d"
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+<div class="book3d-layout">
+    <div id="book3d-container" class="book3d-view"></div>
+
+    @if (selectedBook != null)
+    {
+        <div class="book-info-panel animate-slide-in">
+            <h4>@selectedBook.title</h4>
+            <p><strong>Author:</strong> @selectedBook.author</p>
+            <p><strong>Status:</strong> @(selectedBook.status ?? "Unknown")</p>
+            <p><strong>Last Updated:</strong> @(selectedBook.last_updated?.ToString("yyyy-MM-dd") ?? "N/A")</p>
+
+            <h5 class="mt-3">📂 Files</h5>
+            @if (bookFiles?.Count > 0)
+            {
+                <ul class="file-list">
+                    @foreach (var f in bookFiles)
+                    {
+                        <li class="file-item">
+                            <strong>@f.file_name</strong> — @f.file_type 
+                            <span class="badge bg-secondary">@f.file_size MB</span>
+                        </li>
+                    }
+                </ul>
+            }
+            else
+            {
+                <p class="text-muted"><em>No files found for this book.</em></p>
+            }
+
+            <div class="mt-3">
+                <button class="btn btn-primary w-100" @onclick="ViewTeamMembers">👥 View Team Performance</button>
+            </div>
+
+            <div class="mt-2">
+    <button class="btn btn-warning w-100" @onclick="GoToMilestones">
+        🎯 View Milestones
+    </button>
+</div>
+
+
+            <div class="close-icon" @onclick="ResetView">×</div>
+        </div>
+    }
+</div>
+
+@if (bookMembers != null)
+{
+    <section id="team-section" class="team-section mt-5 py-4">
+        <div class="container-fluid d-flex flex-wrap align-items-start justify-content-between">
+            
+            <!-- Left: Team Members -->
+            <div class="team-list flex-grow-1 me-4" style="max-width: 45%;">
+                <h4>👥 Team Members — @selectedBook?.title</h4>
+                <div class="member-grid">
+    @foreach (var m in bookMembers)
+    {
+        <div class="member-card">
+            <div class="member-name">@m.member_name</div>
+            <div class="member-details">
+                ⭐ @(m.rating ?? 0) &nbsp; | &nbsp; ⏱ @m.hours_spent hrs &nbsp; | &nbsp; 💼 @(m.contribution ?? 0)%
+            </div>
+        </div>
+    }
+</div>
+
+            </div>
+
+            <!-- Right: Chart -->
+            <div id="book-treemap" class="chart-container flex-grow-1" style="min-width: 50%;"></div>
+        </div>
+    </section>
+}
+
+@if (isLoading)
+{
+    <p>Loading books...</p>
+}
+else if (errorMessage is not null)
+{
+    <p class="text-danger">@errorMessage</p>
+}
+
+@code {
+    private bool isLoading = true;
+    private string? errorMessage;
+    private Book? selectedBook;
+    private List<FileItem>? bookFiles;
+    private List<Member>? bookMembers;
+
+    public record Book(
+        string id,
+        string title,
+        string author,
+        string? status,
+        DateTime? last_updated,
+        string? cover_url,
+        string? epub_url,
+        string? pdf_url
+    );
+
+    public record FileItem(
+        string id,
+        string book_id,
+        string file_name,
+        string file_type,
+        decimal file_size,
+        string? task_id,
+        decimal? rating
+    );
+
+    public class Member
+    {
+        public string member_name { get; set; } = "";
+        public decimal? hours_spent { get; set; }
+        public decimal? rating { get; set; }
+        public decimal? contribution { get; set; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await LoadBookData();
+    }
+
+    private async Task LoadBookData()
+    {
+        try
+        {
+            var url = "https://ykksfuphjwadbugdtdft.supabase.co/rest/v1/books?select=id,title,author,status,last_updated,cover_url,epub_url,pdf_url";
+
+            var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Add("apikey", ApiKey);
+            req.Headers.Add("Authorization", $"Bearer {ApiKey}");
+
+            var res = await Http.SendAsync(req);
+            res.EnsureSuccessStatusCode();
+
+            var books = await res.Content.ReadFromJsonAsync<List<Book>>();
+            if (books?.Count > 0)
+                await JS.InvokeVoidAsync("render3DBookShelf", books, DotNetObjectReference.Create(this));
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error loading data: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnBookSelected(Book book)
+    {
+        selectedBook = book;
+        bookFiles = null;
+        bookMembers = null;
+        await LoadBookFiles(book.id);
+        StateHasChanged();
+    }
+
+    private async Task LoadBookFiles(string bookId)
+    {
+        try
+        {
+            var url = $"https://ykksfuphjwadbugdtdft.supabase.co/rest/v1/files?book_id=eq.{bookId}&select=id,book_id,file_name,file_type,file_size,task_id,rating";
+            var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Add("apikey", ApiKey);
+            req.Headers.Add("Authorization", $"Bearer {ApiKey}");
+
+            var res = await Http.SendAsync(req);
+            res.EnsureSuccessStatusCode();
+
+            bookFiles = await res.Content.ReadFromJsonAsync<List<FileItem>>();
+        }
+        catch
+        {
+            bookFiles = new();
+        }
+    }
+
+    private async Task ViewTeamMembers()
+{
+    if (selectedBook == null) return;
+
+    try
+    {
+        var url = $"https://ykksfuphjwadbugdtdft.supabase.co/rest/v1/book_members?book_id=eq.{selectedBook.id}&select=member_name,hours_spent,rating,contribution";
+        var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Add("apikey", ApiKey);
+        req.Headers.Add("Authorization", $"Bearer {ApiKey}");
+
+        var res = await Http.SendAsync(req);
+        res.EnsureSuccessStatusCode();
+
+        bookMembers = await res.Content.ReadFromJsonAsync<List<Member>>();
+        StateHasChanged(); // ✅ Trigger UI update first
+
+        // ✅ Wait a little for Blazor to render #team-section
+        await Task.Delay(200);
+
+        // Render the chart now that the element exists
+        await JS.InvokeVoidAsync("renderBookChart", bookMembers, selectedBook.title);
+
+        // ✅ Smooth scroll only after everything is rendered
+        await JS.InvokeVoidAsync("scrollToTeamSection");
+    }
+    catch
+    {
+        bookMembers = new();
+    }
+}
+
+
+    private async Task ResetView()
+    {
+        selectedBook = null;
+        bookFiles = null;
+        bookMembers = null;
+        await JS.InvokeVoidAsync("reset3DView");
+    }
+
+    private const string ApiKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlra3NmdXBoandhZGJ1Z2R0ZGZ0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjI3NjQ5ODIsImV4cCI6MjA3ODM0MDk4Mn0.ec9WEejmaY1BaJhlXcp9OfwhKDkaBSEXrN-T8WExsNM";
+    private void GoToMilestones()
+{
+    if (selectedBook == null) return;
+    Nav.NavigateTo($"/book3d/milestones/{selectedBook.id}");
+}
+
+
+}
+
+
